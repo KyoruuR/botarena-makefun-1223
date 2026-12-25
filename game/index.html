@@ -3,20 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BotArena — replayable duels for autonomous bots</title>
+<title>BotArena v6 — 12 bots, 528-duel league, regret-aware replay</title>
 <link rel="stylesheet" href="./src/style.css">
 </head>
 <body>
 <header class="topbar">
-  <div class="brand"><span class="brand-mark">◆</span> BOT<span>ARENA</span></div>
+  <div class="brand"><span class="brand-mark">◆</span> BOT<span>ARENA</span> <small class="brand-v">v6</small></div>
   <nav class="tabs" role="tablist">
     <button data-screen="arena" class="tab active">Arena · live duel</button>
     <button data-screen="replay" class="tab">Replay</button>
     <button data-screen="league" class="tab">Leaderboard</button>
-    <button data-screen="compare" class="tab">Version comparison</button>
+    <button data-screen="compare" class="tab">Version lab</button>
     <button data-screen="developer" class="tab">Developer</button>
   </nav>
-  <div class="offline-chip">offline · no network · deterministic</div>
+  <div class="offline-chip">12 bots · offline · no network · deterministic</div>
 </header>
 
 <main>
@@ -32,11 +32,13 @@
       </div>
     </div>
 
+    <div class="scale-hud" id="arena-scale" aria-label="Arena scale"></div>
+
     <div class="controls card">
       <label>Bot X <select id="arena-bot-x"></select></label>
       <span class="vs">vs</span>
       <label>Bot Y <select id="arena-bot-y"></select></label>
-      <label>Seed <input id="arena-seed-input" value="arena-7" size="9"></label>
+      <label>Seed <input id="arena-seed-input" value="arena-39" size="9"></label>
       <button id="arena-new" class="primary">New duel</button>
       <span class="spacer"></span>
       <button id="arena-back" title="Step back">◀◀</button>
@@ -66,17 +68,17 @@
     <div class="seed-banner replay-banner">
       <div class="seed-box"><label>REPLAY SEED</label><strong id="replay-seed">—</strong></div>
       <div class="seed-box"><label>DUEL LOG HASH</label><strong id="replay-hash">—</strong></div>
-      <div class="rules-chips"><span>Same seed + same bots = same log, every time.</span><span>Step through all 60 orders (both legs).</span></div>
+      <div class="rules-chips"><span>Same seed + same bots = same log, every time.</span><span>Scrub all 60 orders · ◆ = turning point · counterfactual regret per order.</span></div>
     </div>
     <div class="controls card">
       <label>Bot X <select id="replay-bot-x"></select></label>
       <span class="vs">vs</span>
       <label>Bot Y <select id="replay-bot-y"></select></label>
-      <label>Seed <input id="replay-seed-input" value="arena-7" size="12"></label>
-      <button id="replay-open" class="primary">Open replay from seed</button>
+      <label>Seed <input id="replay-seed-input" value="arena-39" size="12"></label>
+      <button id="replay-open" class="primary">Open from seed</button>
       <span class="spacer"></span>
       <button id="replay-back">◀◀</button>
-      <input id="replay-slider" type="range" min="0" max="60" value="0">
+      <span class="scrubber-wrap"><input id="replay-slider" type="range" min="0" max="60" value="0"><span id="replay-markers" class="scrubber-markers"></span></span>
       <button id="replay-step">Step ▶</button>
       <strong id="replay-progress" class="progress-label"></strong>
     </div>
@@ -92,27 +94,34 @@
   <!-- ============ LEADERBOARD ============ -->
   <section id="screen-league" class="screen">
     <div class="controls card">
-      <strong class="screen-title">Round-robin leaderboard</strong>
-      <span class="hint">Every pair duels on the same seeds; each duel plays both seat orders (leg 2 swaps seats, capacity back to 24). 3 pts win · 1 pt draw.</span>
+      <strong class="screen-title">Round-robin leaderboard · head-to-head matrix</strong>
+      <span class="hint">66 pairs × 8 seeds = 528 duels · both seat orders · 3 pts win · 1 pt draw.</span>
       <span class="spacer"></span>
       <label>Seed base <input id="league-seed" value="league" size="10"></label>
-      <label>Seeds per pair <select id="league-count"><option>3</option><option selected>5</option><option>8</option><option>12</option></select></label>
+      <label>Seeds per pair <select id="league-count"><option>4</option><option selected>8</option><option>12</option><option>16</option></select></label>
       <button id="league-run" class="primary">Run league</button>
     </div>
-    <article class="card">
-      <table id="league-table" class="data-table big"></table>
-      <p id="league-note" class="hint"></p>
-    </article>
+    <div class="league-grid">
+      <article class="card">
+        <table id="league-table" class="data-table league"></table>
+        <p id="league-note" class="hint"></p>
+      </article>
+      <article class="card matrix-card">
+        <div class="strip-head"><strong>Head-to-head matrix</strong><span>league points vs each bot (row vs column)</span></div>
+        <table id="league-matrix" class="matrix-table"></table>
+        <p class="hint">Every cell is real duels: row bot's points against the column bot over the same seeds. Diagonal is empty — no bot duels itself.</p>
+      </article>
+    </div>
   </section>
 
   <!-- ============ VERSION COMPARISON ============ -->
   <section id="screen-compare" class="screen">
     <div class="controls card">
-      <strong class="screen-title">Version comparison</strong>
+      <strong class="screen-title">Version lab · 48 duels each</strong>
       <label>Version X <select id="compare-x"></select></label>
       <label>Version Y <select id="compare-y"></select></label>
       <label>vs same 3: <span id="compare-opponents" class="hint"></span></label>
-      <label>Seeds <select id="compare-count"><option>2</option><option selected>4</option><option>6</option></select></label>
+      <label>Seeds per opponent <select id="compare-count"><option>4</option><option>8</option><option selected>16</option></select></label>
       <button id="compare-run" class="primary">Compare</button>
     </div>
     <div id="compare-summary" class="compare-summary"></div>
@@ -150,6 +159,7 @@ export const myBot = defineBot({
           <li>Add it to <code>BUILT_IN_BOTS</code> — it appears in the Arena, Replay, Leaderboard and comparison at once.</li>
           <li>Use <code>s.random()</code> for randomness: it is seeded, so your bot still replays exactly.</li>
           <li>Compare it against the old version on identical seeds before you ship it.</li>
+          <li>Audit a loss with <code>game/src/regret-counterfactual.js</code>: <code>analyzeDuelRegret</code> scores the ex-post optimal bid and regret on all 60 orders, <code>findTurningPoints</code> marks the orders that swung the duel.</li>
         </ol>
       </article>
       <article class="card">
@@ -160,7 +170,7 @@ export const myBot = defineBot({
         <label class="field">Max order size <input id="custom-maxsize" type="range" min="1" max="5" value="5"> <output id="custom-maxsize-out">5</output></label>
         <button id="custom-add" class="primary">Add bot &amp; open in Arena</button>
         <h2>Duel log JSON</h2>
-        <p>Export the current duel, or import a log: import re-runs the seed and verifies the hash, so an edited log is caught.</p>
+        <p>Export the current duel, or import a log: import re-runs the seed and verifies the hash, so an edited log is caught. 12 built-in bots ship with the app, including Regret 3.0 (expected-regret minimiser) and Advisor 2.1 (exact-DP capacity pricing).</p>
         <div class="row">
           <button id="log-export" class="primary">Export duel log JSON</button>
           <button id="log-copy">Copy to clipboard</button>
@@ -173,7 +183,7 @@ export const myBot = defineBot({
   </section>
 </main>
 
-<footer>BotArena · sealed-bid delivery duels · lowest valid bid wins · Seat A wins ties · same seed, same log</footer>
+<footer>BotArena v6 · 12 bots · 528-duel league · 31,680 orders · sealed bids · lowest valid bid wins · Seat A wins ties · same seed, same log</footer>
 <script type="module" src="./src/arena-ui.js"></script>
 </body>
 </html>

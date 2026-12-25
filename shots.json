@@ -1,6 +1,18 @@
 [
-  { "name": "1-arena.png", "query": "?shot=arena&seed=arena-7&at=13" },
-  { "name": "2-replay.png", "query": "?shot=replay&seed=arena-7&at=45" },
-  { "name": "3-leaderboard.png", "query": "?shot=league&seed=arena-7" },
-  { "name": "4-compare.png", "query": "?shot=compare&seed=arena-7" }
+  {
+    "name": "1-arena.jpg",
+    "query": "?shot=arena&seed=arena-39&at=50"
+  },
+  {
+    "name": "2-replay.jpg",
+    "query": "?shot=replay&seed=arena-39&at=50"
+  },
+  {
+    "name": "3-leaderboard.jpg",
+    "query": "?shot=league&seed=arena-39"
+  },
+  {
+    "name": "4-compare.png",
+    "query": "?shot=compare&seed=arena-39"
+  }
 ]

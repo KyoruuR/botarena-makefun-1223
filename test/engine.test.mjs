@@ -4,7 +4,9 @@
 import assert from 'node:assert';
 import { DUEL_RULES, bidProblem, explainOrder, generateOrders, hashDuelLog, runDuel } from '../game/src/duel-engine.js';
 import { BUILT_IN_BOTS, botById, defineBot } from '../game/src/bot-interface.js';
-import { compareBotVersions, roundRobinLeaderboard } from '../game/src/league-and-compare.js';
+import { arenaScale, compareBotVersions, roundRobinLeaderboard } from '../game/src/league-and-compare.js';
+import { analyzeDuelRegret, counterfactualOptimalBid, findTurningPoints, regretForOrder } from '../game/src/regret-counterfactual.js';
+import { capacityShadowPrice, expectedRegretBid } from '../game/src/bot-interface.js';
 import { exportDuelLogJson, importDuelLogJson } from '../game/src/duel-log-json.js';
 
 let checks = 0;
@@ -75,22 +77,81 @@ const cheat = defineBot({ id: 'cheat', name: 'Cheat', blurb: '', color: '#fff', 
 const vsCheat = runDuel(cheat, botById('sprint'), 'arena-7');
 ok(vsCheat.legs.every((l) => l.records.every((r) => r.winnerBot !== 'cheat')), 'invalid bids never win');
 
+// 12 built-in bots; the advertised scale is counted, not claimed.
+ok(BUILT_IN_BOTS.length === 12, '12 built-in bots');
+const scale = arenaScale(BUILT_IN_BOTS.length);
+ok(scale.pairs === 66 && scale.leagueDuels === 528 && scale.leagueOrders === 31680, '528-duel league, 31,680 orders');
+ok(scale.versionLabDuels === 48 && scale.versionLabOrders === 2880, '48-duel version lab');
+// New bots never bid illegally: pass, or a whole bid above cost, at most ceiling.
+for (const bot of BUILT_IN_BOTS) for (let size = 1; size <= 5; size++) for (const ceiling of [8, 15, 28]) {
+  const state = { orderIndex: 10, ordersLeft: 20, size, ceiling, cost: 3 * size, capacityLeft: 24, seat: 'B', leg: 1, random: () => 0.5 };
+  const bid = bot.bid(state);
+  ok(bid === null || (Number.isInteger(bid) && bid > state.cost && bid <= ceiling), `${bot.id} legal bid`);
+}
+ok(expectedRegretBid({ ordersLeft: 20, size: 2, ceiling: 20, cost: 6, capacityLeft: 24, seat: 'A' }) > 6, 'regret bot bids');
+ok(capacityShadowPrice(20, 24, 5) >= capacityShadowPrice(20, 24, 1), 'DP shadow price grows with size');
+ok(capacityShadowPrice(1, 24, 5) === 0, 'last order: capacity worthless after');
+
 // Leaderboard: points and played counts add up.
-const league = roundRobinLeaderboard(BUILT_IN_BOTS, ['league-1', 'league-2', 'league-3', 'league-4', 'league-5']);
-ok(league.fixtures.length === 15 * 5, 'every pair, 5 seeds');
+const league = roundRobinLeaderboard(BUILT_IN_BOTS,
+  ['league-1', 'league-2', 'league-3', 'league-4', 'league-5', 'league-6', 'league-7', 'league-8']);
+ok(league.fixtures.length === 528, 'every pair, 8 seeds = 528 duels');
 for (const row of league.rows) {
-  ok(row.played === 25 && row.wins + row.draws + row.losses === 25, 'played = W+D+L');
+  ok(row.played === 88 && row.wins + row.draws + row.losses === 88, 'played = W+D+L');
   ok(row.points === row.wins * 3 + row.draws, '3 pts win, 1 pt draw');
+  // Head-to-head matrix rows sum back to the leaderboard row.
+  const cells = BUILT_IN_BOTS.filter((b) => b.id !== row.bot.id).map((b) => league.headToHead[row.bot.id][b.id]);
+  ok(cells.reduce((n, c) => n + c.played, 0) === row.played, 'matrix played sums');
+  ok(cells.reduce((n, c) => n + c.points, 0) === row.points, 'matrix points sum to league points');
+  ok(cells.reduce((n, c) => n + c.wins, 0) === row.wins, 'matrix wins sum');
 }
 ok(league.rows.every((r, i) => i === 0 || league.rows[i - 1].points >= r.points), 'sorted by points');
 
 // Version comparison: identical opponents/seeds, changed orders are real.
-const cmp = compareBotVersions(botById('taktik-1'), botById('taktik-2'),
-  ['sprint', 'marge', 'zufall-fix'].map(botById), ['compare-1', 'compare-2', 'compare-3', 'compare-4']);
-ok(cmp.duelsEach === 12, '3 opponents x 4 seeds');
+const cmp = compareBotVersions(botById('taktik-1'), botById('regret-3'),
+  ['sprint', 'marge', 'zufall-fix'].map(botById),
+  Array.from({ length: 16 }, (_, i) => `compare-${i + 1}`));
+ok(cmp.duelsEach === 48 && cmp.ordersCompared === 2880, 'version lab: 3 opponents x 16 seeds = 48 duels');
+ok(cmp.regretX >= 0 && cmp.regretY >= 0, 'regret totals audited');
 ok(cmp.difference === cmp.totalY - cmp.totalX, 'difference');
 ok(cmp.changedOrders.length > 0, 'some orders changed');
 for (const c of cmp.changedOrders) ok(c.outcomeX !== c.outcomeY, 'changed means changed');
+
+// Counterfactual regret: the ex-post optimal bid really would have won, and
+// regret is exactly optimal profit minus actual profit, on every order.
+for (const seed of ['arena-39', 'arena-7', 'finals-3']) {
+  const duel = runDuel(botById('regret-3'), botById('advisor-2'), seed);
+  const audit = analyzeDuelRegret(duel);
+  ok(audit.orders.length === 60, 'regret audit covers 60 orders');
+  ok(audit.regretX === audit.orders.reduce((n, o) => n + o.x.regret, 0), 'regretX total');
+  ok(audit.regretY === audit.orders.reduce((n, o) => n + o.y.regret, 0), 'regretY total');
+  duel.legs.forEach((leg) => {
+    let capA = 24, capB = 24;
+    for (const r of leg.records) {
+      for (const seat of ['A', 'B']) {
+        const cap = seat === 'A' ? capA : capB;
+        const optimal = counterfactualOptimalBid(r, seat, cap);
+        const entry = regretForOrder(r, seat, cap);
+        ok(entry.regret >= 0, 'regret never negative');
+        if (optimal !== null) {
+          ok(bidProblem(optimal, r, cap) === null, 'optimal bid is legal');
+          const oppBid = seat === 'A' ? r.bidB : r.bidA;
+          const oppProblem = seat === 'A' ? r.problemB : r.problemA;
+          ok(oppProblem !== null || optimal < oppBid || (optimal === oppBid && seat === 'A'),
+            'optimal bid would have won');
+          ok(entry.optimalProfit === optimal - r.cost, 'optimal profit');
+          ok(entry.regret === Math.max(0, entry.optimalProfit - entry.actualProfit), 'regret arithmetic');
+        } else ok(entry.regret === 0, 'no winning bid, no regret');
+      }
+      capA = r.capacityA; capB = r.capacityB;
+    }
+  });
+  const turning = findTurningPoints(duel);
+  ok(turning.length === 5 && turning.every((t) => t.swing === t.profit && t.position >= 1 && t.position <= 60),
+    'five turning points inside the duel');
+  ok(turning.every((t, i) => i === 0 || turning[i - 1].rank >= t.rank), 'turning points ranked');
+  for (const t of turning) if (t.leadChange) ok(Math.sign(t.diffBefore) !== Math.sign(t.diffAfter), 'lead change flips sign');
+}
 
 // Log JSON export/import round-trip + tamper detection.
 const log = runDuel(botById('taktik-2'), botById('sprint'), 'arena-7');
@@ -104,4 +165,4 @@ ok(!importDuelLogJson('not json').verified, 'garbage rejected');
 console.log(`ALL TESTS PASSED (${checks} checks)`);
 console.log('Sample duel taktik-2 vs sprint seed arena-7:', log.totalX, '-', log.totalY, 'hash', log.hash);
 console.log('League:', league.rows.map((r) => `${r.bot.name} ${r.bot.version} ${r.points}pts avg ${r.avgScore.toFixed(1)}`).join(' | '));
-console.log(`Compare Taktik 1.0 -> 2.0: ${cmp.totalX} -> ${cmp.totalY} (diff ${cmp.difference >= 0 ? '+' : ''}${cmp.difference}), ${cmp.changedOrders.length} changed orders`);
+console.log(`Compare Taktik 1.0 -> Regret 3.0: ${cmp.totalX} -> ${cmp.totalY} (diff ${cmp.difference >= 0 ? '+' : ''}${cmp.difference}), ${cmp.changedOrders.length} changed orders, regret ${cmp.regretX} -> ${cmp.regretY}`);

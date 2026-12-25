@@ -4,10 +4,13 @@
 [![rank](https://make.fun/badge/u-freigeist-build-botarena-a-replayable-duel-arena-99ce2e6b/KyoruuR/botarena-makefun-1223/rank.svg)](https://make.fun/bounty/u-freigeist-build-botarena-a-replayable-duel-arena-99ce2e6b/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=u-freigeist-build-botarena-a-replayable-duel-arena-99ce2e6b)
 [![reward](https://make.fun/badge/u-freigeist-build-botarena-a-replayable-duel-arena-99ce2e6b/KyoruuR/botarena-makefun-1223/reward.svg)](https://make.fun/bounty/u-freigeist-build-botarena-a-replayable-duel-arena-99ce2e6b?utm_source=github&utm_medium=readme&utm_campaign=u-freigeist-build-botarena-a-replayable-duel-arena-99ce2e6b)
 
-**BotArena** — a replayable duel arena for autonomous bots. Two bot strategies bid
-sealed bids on delivery orders; you watch the duel live, replay a loss order by
-order from its seed, run a round-robin leaderboard, and compare two versions of
-your bot on identical tasks. Fully offline, no build step, no network requests.
+**BotArena v6** — a replayable duel arena for autonomous bots: **12 built-in
+bots, a 528-duel round-robin league (31,680 orders), a head-to-head matrix, a
+48-duel version lab (2,880 orders compared) and regret-aware replay**. Two bot
+strategies bid sealed bids on delivery orders; you watch the duel live, replay
+a loss order by order from its seed with the ex-post optimal bid and regret on
+every order, and compare two versions of your bot on identical tasks. Fully
+offline, no build step, no network requests.
 
 ## The duel rules (exactly as implemented)
 
@@ -33,22 +36,30 @@ and Replay screens.
 1. **Arena / live duel** — pick bot X, bot Y and a seed; play, pause, step forward
    and back through all 60 orders with both bids, the winner, capacity left and
    running score visible.
-2. **Replay** — reopen any finished duel from its seed and step through every
-   order, with a plain-language reason why each order was won, lost, or went to
-   nobody.
-3. **Leaderboard** — round-robin of all built-in bots (every pair, both seat
-   orders inside each duel), with wins/draws/losses, league points (3 per win,
-   1 per draw) and average score.
-4. **Version comparison** — run version X and version Y against the same three
-   opponents on the same seeds; see the total difference and every order where
-   the result changed.
+2. **Replay** — reopen any finished duel from its seed and scrub through every
+   order (◆ turning-point markers on the scrubber), with a plain-language
+   reason why each order was won, lost, or went to nobody, plus the
+   counterfactual audit: the ex-post optimal bid and regret for both bots on
+   the current order and duel regret totals over all 60 orders.
+3. **Leaderboard** — round-robin of all 12 built-in bots (66 pairs × 8 seeds =
+   528 duels, both seat orders inside each duel), with wins/draws/losses,
+   league points (3 per win, 1 per draw), average score, and a 12×12
+   head-to-head matrix of league points against every other bot.
+4. **Version lab** — run version X and version Y against the same three
+   opponents on the same 16 seeds (48 duels each, 2,880 orders); see the total
+   difference, counterfactual regret totals, and every order where the result
+   changed.
 5. **Developer** — the bot interface, a no-code bot builder, and JSON export /
    import of a full duel log (import re-runs the seed and verifies the hash).
 
-Built-in bots: **Sprint** (bids low to win volume), **Marge** (bids for margin),
-**Taktik 1.0 / 2.0** (prices capacity by scarcity — compare them!), **Zufall-fix**
-(seeded pseudo-random, still perfectly replayable) and **Sparfuchs** (capacity
-hoarder).
+Built-in bots (12): **Sprint** (bids low to win volume), **Marge** (bids for
+margin), **Taktik 1.0 / 2.0** (prices capacity by scarcity), **Zufall-fix**
+(seeded pseudo-random, still perfectly replayable), **Sparfuchs** (capacity
+hoarder), **Regret 3.0** (regret-aware: scores every legal bid by expected
+regret against a modelled opponent, capacity shadow-priced), **Advisor 2.1**
+(exact dynamic programming over orders × capacity), **Counter 1.4**
+(counterfactual undercutter), **Endgame 1.2**, **Volume 2.0** and
+**Precision 4.0** (profit-per-unit floor).
 
 ## Run it
 
