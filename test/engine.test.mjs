@@ -8,6 +8,7 @@ import { arenaScale, compareBotVersions, roundRobinLeaderboard } from '../game/s
 import { analyzeDuelRegret, counterfactualOptimalBid, findTurningPoints, regretForOrder } from '../game/src/regret-counterfactual.js';
 import { capacityShadowPrice, expectedRegretBid } from '../game/src/bot-interface.js';
 import { exportDuelLogJson, importDuelLogJson } from '../game/src/duel-log-json.js';
+import { auditTrailForDuel, echoVerifyDuel, openBooksForOrder, sealBidCommitment, verifySealedBid } from '../game/src/audit-trail.js';
 
 let checks = 0;
 const ok = (cond, msg) => { assert.ok(cond, msg); checks++; };
@@ -161,6 +162,44 @@ const tampered = JSON.parse(exportDuelLogJson(log));
 tampered.totalX += 100;
 ok(!importDuelLogJson(JSON.stringify(tampered)).verified, 'tampered log caught');
 ok(!importDuelLogJson('not json').verified, 'garbage rejected');
+
+// Audit trail: sealed-bid commitments verify on reveal, echo re-run matches
+// all 60 orders + hash, open-books verdicts explain every win/loss, and a
+// tampered log fails the echo audit instead of matching.
+for (const seed of ['arena-39', 'arena-7', 'finals-3']) {
+  const x = botById('regret-3'), y = botById('advisor-2');
+  const duel = runDuel(x, y, seed);
+  const trail = auditTrailForDuel(duel, x, y);
+  ok(trail.allOk, `audit all checks pass ${seed}`);
+  ok(trail.echo.matchedOrders === 60 && trail.echo.totalOrders === 60, 'echo matches 60/60');
+  ok(trail.echo.hashMatch && trail.echo.echoHash === duel.hash, 'echo hash matches');
+  ok(trail.seatsSwapped && trail.capacityReset, 'seat swap + capacity reset audited');
+  ok(trail.openBooks.length === 60 && trail.sealsVerified === 60, '60 sealed orders verify');
+  for (const books of trail.openBooks) {
+    ok(books.verdictA.length > 0 && books.verdictB.length > 0 && books.headline.length > 0, 'verdicts stated');
+    ok(/^[0-9a-f]{8}$/.test(books.commitmentA) && /^[0-9a-f]{8}$/.test(books.commitmentB), 'commitment shape');
+  }
+  const first = duel.legs[0].records[0];
+  const fields = { seed: duel.seed, leg: 1, index: 0, seat: 'A', botId: duel.botX, bid: first.bidA };
+  ok(verifySealedBid(sealBidCommitment(fields), fields), 'seal verifies');
+  ok(!verifySealedBid(sealBidCommitment(fields), { ...fields, bid: (first.bidA ?? 0) + 1 }), 'changed bid breaks seal');
+  const tamperedDuel = JSON.parse(JSON.stringify(duel));
+  tamperedDuel.legs[0].records[0].bidA = (tamperedDuel.legs[0].records[0].bidA ?? 0) + 1;
+  const echo = echoVerifyDuel(tamperedDuel, x, y);
+  ok(!echo.hashMatch && echo.matchedOrders < 60, 'tampered duel fails echo audit');
+}
+// Open-books verdicts cover tie / only-valid / nobody across many duels.
+let sawTieVerdict = false, sawOnlyValid = false, sawNobody = false;
+for (let s2 = 0; s2 < 30; s2++) {
+  const duel = runDuel(botById('sprint'), botById('zufall-fix'), `audit-${s2}`);
+  for (const leg of duel.legs) for (const r of leg.records) {
+    const books = openBooksForOrder(duel, r);
+    if (books.headline === 'tie → Seat A') { sawTieVerdict = true; ok(books.verdictA.includes('won the tie'), 'tie verdict'); }
+    if (books.headline === 'only valid bid') sawOnlyValid = true;
+    if (books.headline === 'no valid bid') { sawNobody = true; ok(r.winnerSeat === null, 'nobody verdict'); }
+  }
+}
+ok(sawTieVerdict && sawOnlyValid && sawNobody, 'tie/only-valid/nobody verdicts exercised');
 
 console.log(`ALL TESTS PASSED (${checks} checks)`);
 console.log('Sample duel taktik-2 vs sprint seed arena-7:', log.totalX, '-', log.totalY, 'hash', log.hash);

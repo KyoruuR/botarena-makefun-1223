@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BotArena v6 — 12 bots, 528-duel league, regret-aware replay</title>
+<title>BotArena v7 — sealed bids, open books: 12 bots, 528-duel league, echo audit, regret-aware replay</title>
 <link rel="stylesheet" href="./src/style.css">
 </head>
 <body>
 <header class="topbar">
-  <div class="brand"><span class="brand-mark">◆</span> BOT<span>ARENA</span> <small class="brand-v">v6</small></div>
+  <div class="brand"><span class="brand-mark">◆</span> BOT<span>ARENA</span> <small class="brand-v">v7</small></div>
   <nav class="tabs" role="tablist">
     <button data-screen="arena" class="tab active">Arena · live duel</button>
     <button data-screen="replay" class="tab">Replay</button>
@@ -54,6 +54,8 @@
       <article class="bot-card card" id="card-y"></article>
     </div>
 
+    <div class="card audit-strip" id="arena-audit" aria-label="Audit trail"></div>
+
     <div class="card strip-card">
       <div class="strip-head"><strong>Order strip</strong><span id="strip-legend"></span><span class="spacer"></span><span id="arena-result" class="result-label"></span></div>
       <div class="strip-grid">
@@ -68,7 +70,7 @@
     <div class="seed-banner replay-banner">
       <div class="seed-box"><label>REPLAY SEED</label><strong id="replay-seed">—</strong></div>
       <div class="seed-box"><label>DUEL LOG HASH</label><strong id="replay-hash">—</strong></div>
-      <div class="rules-chips"><span>Same seed + same bots = same log, every time.</span><span>Scrub all 60 orders · ◆ = turning point · counterfactual regret per order.</span></div>
+      <div class="rules-chips"><span>Same seed + same bots = same log, every time.</span><span>Scrub all 60 orders · ◆ = turning point · counterfactual regret per order.</span><span>Sealed bids → open books · echo re-run must match the hash.</span></div>
     </div>
     <div class="controls card">
       <label>Bot X <select id="replay-bot-x"></select></label>
@@ -159,6 +161,7 @@ export const myBot = defineBot({
           <li>Add it to <code>BUILT_IN_BOTS</code> — it appears in the Arena, Replay, Leaderboard and comparison at once.</li>
           <li>Use <code>s.random()</code> for randomness: it is seeded, so your bot still replays exactly.</li>
           <li>Compare it against the old version on identical seeds before you ship it.</li>
+          <li>Verify a duel with <code>game/src/audit-trail.js</code>: <code>sealBidCommitment</code> seals each bid before the reveal, <code>openBooksForOrder</code> states why each bid won or lost, and <code>auditTrailForDuel</code> echo-reruns the seed and checks all 60 orders, the seat swap, the capacity reset and the log hash.</li>
           <li>Audit a loss with <code>game/src/regret-counterfactual.js</code>: <code>analyzeDuelRegret</code> scores the ex-post optimal bid and regret on all 60 orders, <code>findTurningPoints</code> marks the orders that swung the duel.</li>
         </ol>
       </article>
@@ -183,7 +186,7 @@ export const myBot = defineBot({
   </section>
 </main>
 
-<footer>BotArena v6 · 12 bots · 528-duel league · 31,680 orders · sealed bids · lowest valid bid wins · Seat A wins ties · same seed, same log</footer>
+<footer>BotArena v7 · 12 bots · 528-duel league · 31,680 orders · sealed bids, open books · echo audit matches the hash · lowest valid bid wins · Seat A wins ties · same seed, same log</footer>
 <script type="module" src="./src/arena-ui.js"></script>
 </body>
 </html>

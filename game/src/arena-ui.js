@@ -1,4 +1,6 @@
-// arena-ui.js — the five BotArena screens, all driven by the real duel engine:
+// arena-ui.js — the five BotArena screens, all driven by the real duel engine,
+// plus the audit strip: sealed-bid commitments opened per order and an echo
+// re-run of the seed that must match all 60 orders and the log hash.
 // Arena (live duel, play/pause/step), Replay (reopen a duel from its seed and step
 // order by order with the reason each order was won or lost), Leaderboard
 // (round-robin), Version comparison (same opponents, same seeds, changed orders),
@@ -10,6 +12,7 @@ import { BUILT_IN_BOTS, botById, makeCustomBot } from './bot-interface.js';
 import { arenaScale, compareBotVersions, roundRobinLeaderboard } from './league-and-compare.js';
 import { analyzeDuelRegret, findTurningPoints } from './regret-counterfactual.js';
 import { downloadDuelLog, exportDuelLogJson, importDuelLogJson } from './duel-log-json.js';
+import { auditTrailForDuel, openBooksForOrder } from './audit-trail.js';
 
 const $ = (id) => document.getElementById(id);
 const roster = [...BUILT_IN_BOTS];
@@ -139,7 +142,7 @@ function renderArena() {
       const bid = seat === 'A' ? current.bidA : current.bidB;
       const problem = seat === 'A' ? current.problemA : current.problemB;
       const won = current.winnerSeat === seat;
-      const note = problem === 'passed' ? 'passed' : problem ? `invalid — ${esc(problem)}` : won ? `wins · +${current.profit} points` : 'valid, but higher';
+      const note = problem === 'passed' ? 'passed' : problem ? `invalid — ${esc(problem)}` : won ? `wins · +${current.profit} points` : current.bidA === current.bidB ? 'lost the tie (Seat A priority)' : 'valid, but higher';
       return `<div class="bid-box ${won ? 'won' : ''} ${problem && problem !== 'passed' ? 'invalid' : ''}">
         <div class="who">SEAT ${seat} · ${esc(botLabel(bot)).toUpperCase()}</div>
         <div class="bid">${problem === 'passed' ? 'pass' : bid}</div><div class="note">${note}</div></div>`;
@@ -154,6 +157,7 @@ function renderArena() {
       ${counterfactualLine(log, arenaShown)}`;
   }
 
+  renderAuditStrip(log, current);
   const turning = new Set(findTurningPoints(log).map((t) => t.position));
   $('strip-legend').textContent = `gold = ${botLabel(botX)} won · blue = ${botLabel(botY)} won · grey = nobody · ◆ turning point · top row leg 1, bottom leg 2 (seats swapped)`;
   $('order-strip').innerHTML = records.map((r, i) => {
@@ -169,6 +173,23 @@ function renderArena() {
   $('arena-result').textContent = arenaShown === 60
     ? (log.winner ? `🏆 ${nameOfBot(log, log.winner === log.botX ? 'x' : 'y')} wins ${Math.max(log.totalX, log.totalY)}–${Math.min(log.totalX, log.totalY)}` : `Draw ${log.totalX}–${log.totalY}`)
     : `Running total ${state.scoreX}–${state.scoreY}`;
+}
+// Sealed bids -> open books for the order on stage, plus the echo audit:
+// re-run the seed and show whether all 60 orders and the hash still match.
+function renderAuditStrip(log, current) {
+  const audit = auditTrailForDuel(log, findBot(log.botX), findBot(log.botY));
+  const echoLine = audit.allOk
+    ? `✓ ECHO AUDIT — re-ran seed <b>${esc(log.seed)}</b>: <b>${audit.echo.matchedOrders}/${audit.echo.totalOrders} orders match</b> · hash <b>${log.hash}</b> = echo <b>${audit.echo.echoHash}</b> <b class="audit-ok">MATCH</b> · seats swapped ✓ · capacity reset 24 ✓ · ${audit.sealsVerified}/60 seals verify`
+    : `✗ ECHO AUDIT MISMATCH — ${audit.echo.matchedOrders}/${audit.echo.totalOrders} orders match · log hash ${log.hash} vs echo ${audit.echo.echoHash}`;
+  let booksLine;
+  if (!current) {
+    const nextBooks = openBooksForOrder(log, flatRecords(log)[0]);
+    booksLine = `🔒 SEALED — leg 1 order 1 commitments <code>${nextBooks.commitmentA}</code> / <code>${nextBooks.commitmentB}</code> · bids stay hidden until both are in, then the books open`;
+  } else {
+    const books = openBooksForOrder(log, current);
+    booksLine = `📖 OPEN BOOKS — leg ${current.leg} order ${current.index + 1}: sealed <code>${books.commitmentA}</code> → revealed <b>${books.revealedA ?? 'pass'}</b> (${esc(books.verdictA)}) · sealed <code>${books.commitmentB}</code> → revealed <b>${books.revealedB ?? 'pass'}</b> (${esc(books.verdictB)})`;
+  }
+  $('arena-audit').innerHTML = `<div>${booksLine}</div><div>${echoLine}</div>`;
 }
 function stopPlay() { if (playTimer) { clearInterval(playTimer); playTimer = null; $('arena-play').textContent = '▶ Play'; } }
 function togglePlay() {
@@ -198,6 +219,7 @@ function renderReplay() {
   const state = stateAfter(log, replayShown);
   $('replay-progress').textContent = current ? `Leg ${current.leg} · order ${current.index + 1}/30 · ${replayShown}/60` : 'Before order 1';
   const audit = analyzeDuelRegret(log);
+  const trail = auditTrailForDuel(log, botX, botY);
   const turningPoints = findTurningPoints(log);
   $('replay-markers').innerHTML = turningPoints.map((t) =>
     `<button class="marker" style="left:${(t.position / 60) * 100}%" data-jump="${t.position}" title="Turning point: leg ${t.leg} order ${t.index + 1}, swing ${t.swing}${t.leadChange ? ', lead change' : ''}">◆</button>`).join('');
@@ -219,6 +241,11 @@ function renderReplay() {
     </div>
     <div class="capacity" style="justify-content:flex-start;--bot:${botX.color}">${Array.from({length:24},(_,i)=>`<i class="${i<state.capX?'full':''}"></i>`).join('')}</div>
     <div class="capacity" style="justify-content:flex-start;--bot:${botY.color}">${Array.from({length:24},(_,i)=>`<i class="${i<state.capY?'full':''}"></i>`).join('')}</div>
+    <div class="audit-box">
+      <strong>${trail.allOk ? '✓ AUDIT PASS' : '✗ AUDIT MISMATCH'} — echo re-run ${trail.echo.matchedOrders}/${trail.echo.totalOrders} orders match · hash ${trail.echo.hashMatch ? 'MATCH' : 'DIFFERS'} · seats swapped ${trail.seatsSwapped ? '✓' : '✗'} · capacity reset 24 ${trail.capacityReset ? '✓' : '✗'} · seals ${trail.sealsVerified}/60 verify</strong>
+      <span>📖 Open books: sealed <code>${trail.openBooks[replayShown - 1].commitmentA}</code> → <b>${trail.openBooks[replayShown - 1].revealedA ?? 'pass'}</b> (${esc(trail.openBooks[replayShown - 1].verdictA)}) · sealed <code>${trail.openBooks[replayShown - 1].commitmentB}</code> → <b>${trail.openBooks[replayShown - 1].revealedB ?? 'pass'}</b> (${esc(trail.openBooks[replayShown - 1].verdictB)})</span>
+      <span class="hint">${trail.checks.map((c) => `${c.ok ? '✓' : '✗'} ${esc(c.label)} (${esc(c.detail)})`).join(' · ')}</span>
+    </div>
     <div class="counterfactual-box">
       <strong>Counterfactual regret — this order</strong>
       <span>${esc(botLabel(botX))}: bid ${audit.orders[replayShown - 1].x.actualBid ?? 'pass'} → optimal ex-post ${audit.orders[replayShown - 1].x.optimalBid ?? '—'} · regret <b>${audit.orders[replayShown - 1].x.regret}</b></span>
@@ -232,14 +259,14 @@ function renderReplay() {
 
   $('replay-detail').querySelectorAll('[data-jump]').forEach((b) =>
     b.addEventListener('click', () => { replayShown = Number(b.dataset.jump); renderReplay(); }));
-  $('replay-table').innerHTML = `<tr><th>Leg</th><th>#</th><th>Size</th><th>Ceil</th><th>Seat A bid</th><th>Seat B bid</th><th>Winner</th><th>+pts</th><th>Regret X/Y</th><th>Score X–Y</th></tr>`
+  $('replay-table').innerHTML = `<tr><th>Leg</th><th>#</th><th>Size</th><th>Ceil</th><th>Seat A bid</th><th>Seat B bid</th><th>Winner</th><th>+pts</th><th>Regret X/Y</th><th>Open books</th><th>Score X–Y</th></tr>`
     + records.map((r, i) => {
       const s = stateAfter(log, i + 1);
       const winner = r.winnerBot ? esc(nameOfBot(log, r.winnerBot === log.botX ? 'x' : 'y')) : 'nobody';
       return `<tr class="${i === replayShown - 1 ? 'cursor' : ''}"><td>${r.leg}</td><td>${r.index + 1}</td><td>${r.size}</td><td>${r.ceiling}</td>
         <td>${r.bidA ?? 'pass'}${r.problemA && r.problemA !== 'passed' ? ' ✗' : ''}</td>
         <td>${r.bidB ?? 'pass'}${r.problemB && r.problemB !== 'passed' ? ' ✗' : ''}</td>
-        <td>${winner}</td><td>${r.profit || ''}</td><td>${audit.orders[i].x.regret}/${audit.orders[i].y.regret}</td><td>${s.scoreX}–${s.scoreY}</td></tr>`;
+        <td>${winner}</td><td>${r.profit || ''}</td><td>${audit.orders[i].x.regret}/${audit.orders[i].y.regret}</td><td>${esc(trail.openBooks[i].headline)}</td><td>${s.scoreX}–${s.scoreY}</td></tr>`;
     }).join('');
   const cursorRow = $('replay-table').querySelector('tr.cursor');
   if (cursorRow) { const scroller = cursorRow.closest('.table-scroll'); const target = Math.max(0, (replayShown - 1) * 35 - 105); scroller.scrollTop = target; requestAnimationFrame(() => { scroller.scrollTop = target; }); }
@@ -293,7 +320,7 @@ function runCompare() {
     + result.changedOrders.slice(0, 60).map((c) => `<tr><td>${esc(botLabel(findBot(c.opponent)))}</td><td>${esc(c.seed)}</td><td>${c.leg}</td><td>${c.index + 1}</td>
       <td>${c.size}</td><td>${c.ceiling}</td><td>${c.bidX ?? 'pass'} → ${esc(c.outcomeX)}</td><td>${c.bidY ?? 'pass'} → ${esc(c.outcomeY)}</td></tr>`).join('')
     + (result.changedOrders.length > 60 ? `<tr><td colspan="8" class="hint">…and ${result.changedOrders.length - 60} more changed orders.</td></tr>` : '');
-  $('compare-dev-strip').innerHTML = `<b>Developer:</b> a bot is <code>bid(visibleState) → bid | null</code> — Developer tab has the interface, no-code builder, and duel-log JSON <code>exportDuelLogJson</code>/<code>importDuelLogJson</code> with hash verification. Regret totals come from <code>analyzeDuelRegret</code> (ex-post optimal bid per order).`;
+  $('compare-dev-strip').innerHTML = `<b>Developer:</b> a bot is <code>bid(visibleState) → bid | null</code> — Developer tab has the interface, no-code builder, and duel-log JSON <code>exportDuelLogJson</code>/<code>importDuelLogJson</code> with hash verification. Regret totals come from <code>analyzeDuelRegret</code> (ex-post optimal bid per order); sealed-bid commitments, open-books verdicts and the echo re-run come from <code>game/src/audit-trail.js</code> (<code>auditTrailForDuel</code>).`;
 }
 
 // ---------- Developer ----------
